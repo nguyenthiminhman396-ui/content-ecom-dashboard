@@ -1,6 +1,8 @@
-import { useState } from 'react';
+import { useMemo, useState } from 'react';
 import { X, Edit3, Save, Printer, Download, Share2, ChevronDown, ChevronUp, Star } from 'lucide-react';
-import type { WeeklyReport } from '@/shared/types';
+import type { WeeklyCiSummary, WeeklyReport } from '@/shared/types';
+import { useAppStore } from '@/shared/store/appStore';
+import { ciWeekBounds, computeCiPeriodMetrics, toWeeklyCiSummary } from '@/shared/selectors/ciMetrics';
 import ReactMarkdown from 'react-markdown';
 import remarkGfm from 'remark-gfm';
 import toast from 'react-hot-toast';
@@ -47,11 +49,41 @@ const AUTO = (
 
 // ─── HTML Export ─────────────────────────────────────────────────────────────
 
-function buildWeeklyHtml(report: WeeklyReport, weekLabel: string): string {
+function buildWeeklyHtml(report: WeeklyReport, weekLabel: string, ci?: WeeklyCiSummary): string {
   const riskCount = report.projectProgress.filter(p => p.progress < 30).length;
   const totalLinks = report.totalLinks;
   const totalPoints = Math.round(report.totalPoints);
   const pctTarget = (a: number, b?: number) => b ? Math.round((a / b) * 100) : 0;
+
+  const ciBlockHtml = ci ? `
+  <div style="background:#fff;border:1px solid #e0e7ff;border-radius:18px;padding:18px;margin-bottom:24px;box-shadow:0 4px 16px rgba(15,23,42,.04)">
+    <div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:12px">
+      <b style="font-size:15px;color:#312e81">🔍 Content Intelligence — QC &amp; Đối thủ</b>
+      <span style="font-size:12px;color:#64748b">Tự động tổng hợp theo tuần</span>
+    </div>
+    <div style="display:grid;grid-template-columns:repeat(4,1fr);gap:12px">
+      <div style="background:#eff6ff;border-radius:12px;padding:12px">
+        <div style="font-size:11px;color:#475569">Bài đã QC</div>
+        <div style="font-size:22px;font-weight:900;color:#1d4ed8">${ci.qcCount}</div>
+        <div style="font-size:11px;color:#64748b">${ci.recheckCount} kiểm tra lại</div>
+      </div>
+      <div style="background:#f0fdf4;border-radius:12px;padding:12px">
+        <div style="font-size:11px;color:#475569">Điểm QC TB</div>
+        <div style="font-size:22px;font-weight:900;color:#059669">${ci.avgScore !== null ? `${ci.avgScore}/100` : '—'}</div>
+        <div style="font-size:11px;color:#64748b">Task CI: ${ci.tasksAccepted}/${ci.tasksAssigned} nghiệm thu</div>
+      </div>
+      <div style="background:#fef2f2;border-radius:12px;padding:12px">
+        <div style="font-size:11px;color:#475569">Phát hiện lỗi</div>
+        <div style="font-size:22px;font-weight:900;color:#dc2626">${ci.findingsTotal}</div>
+        <div style="font-size:11px;color:#64748b">P0/P1: ${ci.p0Count + ci.p1Count} · P2/P3: ${ci.p2Count + ci.p3Count}</div>
+      </div>
+      <div style="background:#f5f3ff;border-radius:12px;padding:12px">
+        <div style="font-size:11px;color:#475569">Cơ hội đối thủ</div>
+        <div style="font-size:22px;font-weight:900;color:#7c3aed">${ci.oppNew}</div>
+        <div style="font-size:11px;color:#64748b">${ci.oppHigh} ưu tiên cao · ${ci.oppDone} hoàn thành</div>
+      </div>
+    </div>
+  </div>` : '';
 
   const projectRows = report.projectProgress.map(p => {
     const s = pStatus(p.progress);
@@ -201,6 +233,7 @@ h2 { font-size: 22px; font-weight: 700; letter-spacing: -.5px; color: #0f172a; m
       <div class="kpi-note" style="color:#dc2626">Dưới 30% tiến độ</div>
     </div>
   </div>
+  ${ciBlockHtml}
 
   ${report.projectProgress.length > 0 ? `
   <div style="display:flex;justify-content:space-between;align-items:flex-end;margin-bottom:14px">
@@ -265,9 +298,20 @@ interface Props {
 }
 
 export default function WeeklyReportViewer({ report, canEdit, onClose, onSave, isShareMode = false }: Props) {
+  const { ciChecks, ciFindings, ciTasks, ciOpportunities } = useAppStore();
   const [editing, setEditing]   = useState(false);
   const [draft, setDraft]       = useState<Partial<WeeklyReport>>({});
   const [expandedProjects, setExpandedProjects] = useState<Record<string, boolean>>({});
+
+  // Ưu tiên snapshot đã lưu trong báo cáo; nếu báo cáo cũ chưa lưu → tính động từ dữ liệu CI trong store
+  const ciSummary = useMemo<WeeklyCiSummary | undefined>(() => {
+    if (report.ciSummary) return report.ciSummary;
+    const m = computeCiPeriodMetrics(
+      { ciChecks, ciFindings, ciTasks, ciOpportunities },
+      ciWeekBounds(report.weekStart),
+    );
+    return m.hasData ? toWeeklyCiSummary(m) : undefined;
+  }, [report.ciSummary, report.weekStart, ciChecks, ciFindings, ciTasks, ciOpportunities]);
 
   // draft-aware field getter
   const val = <K extends keyof WeeklyReport>(field: K): string =>
@@ -299,7 +343,7 @@ export default function WeeklyReportViewer({ report, canEdit, onClose, onSave, i
   };
 
   const handleDownloadHtml = () => {
-    const html = buildWeeklyHtml(report, weekLabel);
+    const html = buildWeeklyHtml(report, weekLabel, ciSummary);
     const blob = new Blob([html], { type: 'text/html;charset=utf-8' });
     const url = URL.createObjectURL(blob);
     const a = document.createElement('a');
@@ -494,6 +538,82 @@ export default function WeeklyReportViewer({ report, canEdit, onClose, onSave, i
             </div>
           ))}
         </div>
+
+        {/* ─ Content Intelligence summary ─ */}
+        {ciSummary && (
+          <div style={{
+            background: '#fff', border: '1px solid #e0e7ff', borderRadius: '20px',
+            padding: '18px 20px', marginBottom: '24px', boxShadow: '0 6px 20px rgba(15,23,42,.04)',
+          }}>
+            <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: '12px', flexWrap: 'wrap', gap: '8px' }}>
+              <div style={{ fontWeight: 800, fontSize: '15px', color: '#312e81', display: 'flex', alignItems: 'center', gap: '6px' }}>
+                🔍 Content Intelligence — QC &amp; Đối thủ {AUTO}
+              </div>
+              {ciSummary.recheckResolved + ciSummary.recheckUnresolved > 0 && (
+                <span style={{ fontSize: '12px', fontWeight: 600, color: '#059669' }}>
+                  Kiểm tra lại: ✅ {ciSummary.recheckResolved} đã sửa · ❌ {ciSummary.recheckUnresolved} còn tồn
+                </span>
+              )}
+            </div>
+            <div data-grid="4" style={{ display: 'grid', gridTemplateColumns: 'repeat(4,1fr)', gap: '12px' }}>
+              <div style={{ background: '#eff6ff', borderRadius: '14px', padding: '12px 14px' }}>
+                <div style={{ fontSize: '11px', color: '#475569', fontWeight: 600 }}>Bài đã QC</div>
+                <div style={{ fontSize: '22px', fontWeight: 900, color: '#1d4ed8', marginTop: '2px' }}>{ciSummary.qcCount}</div>
+                <div style={{ fontSize: '11px', color: '#64748b', marginTop: '2px' }}>{ciSummary.recheckCount} lượt kiểm tra lại</div>
+              </div>
+              <div style={{ background: '#f0fdf4', borderRadius: '14px', padding: '12px 14px' }}>
+                <div style={{ fontSize: '11px', color: '#475569', fontWeight: 600 }}>Điểm QC TB</div>
+                <div style={{ fontSize: '22px', fontWeight: 900, color: '#059669', marginTop: '2px' }}>
+                  {ciSummary.avgScore !== null ? `${ciSummary.avgScore}/100` : '—'}
+                </div>
+                <div style={{ fontSize: '11px', color: '#64748b', marginTop: '2px' }}>Task CI: {ciSummary.tasksAccepted}/{ciSummary.tasksAssigned} nghiệm thu</div>
+              </div>
+              <div style={{ background: '#fef2f2', borderRadius: '14px', padding: '12px 14px' }}>
+                <div style={{ fontSize: '11px', color: '#475569', fontWeight: 600 }}>Phát hiện lỗi</div>
+                <div style={{ fontSize: '22px', fontWeight: 900, color: '#dc2626', marginTop: '2px' }}>{ciSummary.findingsTotal}</div>
+                <div style={{ fontSize: '11px', color: '#64748b', marginTop: '2px' }}>
+                  P0/P1: <b style={{ color: '#dc2626' }}>{ciSummary.p0Count + ciSummary.p1Count}</b> · P2/P3: {ciSummary.p2Count + ciSummary.p3Count}
+                </div>
+              </div>
+              <div style={{ background: '#f5f3ff', borderRadius: '14px', padding: '12px 14px' }}>
+                <div style={{ fontSize: '11px', color: '#475569', fontWeight: 600 }}>Cơ hội đối thủ</div>
+                <div style={{ fontSize: '22px', fontWeight: 900, color: '#7c3aed', marginTop: '2px' }}>{ciSummary.oppNew}</div>
+                <div style={{ fontSize: '11px', color: '#64748b', marginTop: '2px' }}>{ciSummary.oppHigh} ưu tiên cao · {ciSummary.oppDone} hoàn thành</div>
+              </div>
+            </div>
+
+            {((ciSummary.topWorstArticles && ciSummary.topWorstArticles.length > 0) || (ciSummary.topOpportunities && ciSummary.topOpportunities.length > 0)) && (
+              <div data-grid="2" style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: '12px', marginTop: '12px', paddingTop: '12px', borderTop: '1px dashed #e2e8f0' }}>
+                <div>
+                  <div style={{ fontSize: '11px', fontWeight: 700, color: '#991b1b', marginBottom: '6px' }}>🚨 Bài cần ưu tiên sửa (P0/P1)</div>
+                  {ciSummary.topWorstArticles && ciSummary.topWorstArticles.length > 0 ? (
+                    <div style={{ display: 'flex', flexDirection: 'column', gap: '4px' }}>
+                      {ciSummary.topWorstArticles.map((a, idx) => (
+                        <div key={idx} style={{ fontSize: '12px', color: '#334155', display: 'flex', gap: '6px', alignItems: 'center' }}>
+                          <span style={{ fontWeight: 800, color: '#dc2626', background: '#fee2e2', padding: '1px 5px', borderRadius: '4px', fontSize: '10px' }}>×{a.criticalCount}</span>
+                          <a href={a.url} target="_blank" rel="noreferrer" style={{ color: '#1d4ed8', textDecoration: 'none', overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>{a.title}</a>
+                        </div>
+                      ))}
+                    </div>
+                  ) : <div style={{ fontSize: '12px', color: '#94a3b8' }}>Không có lỗi P0/P1.</div>}
+                </div>
+                <div>
+                  <div style={{ fontSize: '11px', fontWeight: 700, color: '#5b21b6', marginBottom: '6px' }}>🧭 Cơ hội nội dung nổi bật</div>
+                  {ciSummary.topOpportunities && ciSummary.topOpportunities.length > 0 ? (
+                    <div style={{ display: 'flex', flexDirection: 'column', gap: '4px' }}>
+                      {ciSummary.topOpportunities.map((o, idx) => (
+                        <div key={idx} style={{ fontSize: '12px', color: '#334155', overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>
+                          {o.priority === 'high' ? '🔴' : o.priority === 'medium' ? '🟡' : '⚪'} <b>{o.topic}</b>
+                          <span style={{ color: '#64748b' }}> ({o.type === 'new_article' ? 'Bài mới' : 'Bổ sung'}{o.competitor ? ` · ${o.competitor}` : ''})</span>
+                        </div>
+                      ))}
+                    </div>
+                  ) : <div style={{ fontSize: '12px', color: '#94a3b8' }}>Chưa có cơ hội mới.</div>}
+                </div>
+              </div>
+            )}
+          </div>
+        )}
 
         {/* ─ project progress ─ */}
         {report.projectProgress.length > 0 && (

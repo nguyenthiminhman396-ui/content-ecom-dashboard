@@ -1,5 +1,5 @@
 /**
- * Xoá / huỷ dữ liệu Content Intelligence (chỉ Quản lý). Mục đã giao việc phải huỷ việc trước khi xoá.
+ * Xoá / huỷ dữ liệu Content Intelligence (Manager & Leader). Mục đã giao việc phải huỷ việc trước khi xoá.
  * Trả về thông báo lỗi (string) nếu không thực hiện được, null nếu thành công.
  */
 import toast from 'react-hot-toast';

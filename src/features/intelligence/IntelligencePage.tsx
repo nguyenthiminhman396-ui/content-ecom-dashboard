@@ -39,8 +39,8 @@ export default function IntelligencePage() {
 
   if (!currentUser || currentUser.role === 'Client') return <div className="card" style={{ padding: 32 }}>Không có quyền truy cập.</div>;
 
-  const canManage = currentUser.role === 'Manager';
-  const canViewAll = canManage || currentUser.role === 'Leader';
+  const canManage = currentUser.role === 'Manager' || currentUser.role === 'Leader';
+  const canViewAll = canManage;
   const tabs = TABS.filter(t => canViewAll || !t.viewAll);
   const active = tabs.some(t => t.id === tab) ? tab : tabs[0].id;
   const pending = ciFindings.filter(f => f.decision === 'pending').length;
@@ -51,7 +51,6 @@ export default function IntelligencePage() {
       <div className="page-header">
         <div>
           <h2 className="page-title"><ScanSearch size={20} style={{ color: 'var(--primary-500)' }} /> Content Intelligence</h2>
-          <p className="page-subtitle">QC: bài Long Châu cần sửa gì · Phân tích đối thủ: Long Châu nên phát triển nội dung gì tiếp theo. Dữ liệu nhập từ ChatGPT/Google Sheet, giao việc vào To-do.</p>
         </div>
       </div>
       <div className="tabs" style={{ overflowX: 'auto' }}>

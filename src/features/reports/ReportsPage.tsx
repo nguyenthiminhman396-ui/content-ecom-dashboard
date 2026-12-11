@@ -11,6 +11,7 @@ import toast from 'react-hot-toast';
 import WeeklyReportViewer from './WeeklyReportViewer';
 import { generateWeeklyReport } from '@/shared/services/aiService';
 import { buildWeeklyReportContext } from './weeklyAIContext';
+import { ciWeekBounds, computeCiPeriodMetrics, toWeeklyCiSummary } from '@/shared/selectors/ciMetrics';
 import ErrorBoundary from '@/shared/components/ErrorBoundary';
 
 /* ─────────────────────────────────────────────────────────── helpers ── */
@@ -523,7 +524,7 @@ function ReportFormModal({ item, currentWeekStart, onClose, onSave }: {
   onClose: () => void;
   onSave: (data: Partial<WeeklyReport>) => void;
 }) {
-  const { projects, currentUser, projectTasks, submissions } = useAppStore();
+  const { projects, currentUser, projectTasks, submissions, ciChecks, ciFindings, ciTasks, ciOpportunities } = useAppStore();
   const availableProjects = useMemo(() => projects.filter(p => p.status !== 'Hủy'), [projects]);
   const activeCount = useMemo(() => availableProjects.filter(p => p.status === 'Đang chạy').length, [availableProjects]);
   const doneCount = useMemo(() => availableProjects.filter(p => p.status === 'Hoàn thành').length, [availableProjects]);
@@ -657,11 +658,20 @@ function ReportFormModal({ item, currentWeekStart, onClose, onSave }: {
     inRange.forEach(s => empPoints.set(s.employeeName, (empPoints.get(s.employeeName) || 0) + s.totalPoints));
     const topEmp   = Array.from(empPoints.entries()).sort((a, b) => b[1] - a[1]);
     const avgPts   = employees.size > 0 ? totalPoints / employees.size : 0;
+    const ciMetrics = computeCiPeriodMetrics(
+      { ciChecks, ciFindings, ciTasks, ciOpportunities },
+      ciWeekBounds(weekStart),
+    );
+    const ciSummary = ciMetrics.hasData ? toWeeklyCiSummary(ciMetrics) : undefined;
+
     const insights = [
       `Tổng: ${totalLinks} link, ${Math.round(totalPoints)}đ từ ${employees.size} nhân viên.`,
       `Trung bình: ${avgPts.toFixed(1)}đ/người.`,
       topEmp.length > 0 ? `Top: ${topEmp.slice(0, 3).map(([n, p]) => `${n} (${Math.round(p)}đ)`).join(', ')}.` : '',
       taskBreakdownByTeam.map(t => `${t.team}: ${t.items.reduce((s, i) => s + i.links, 0)} link`).join(' | '),
+      ciMetrics.hasData
+        ? `Content Intelligence: QC ${ciMetrics.qcCount} bài${ciMetrics.avgScore !== null ? ` (TB ${ciMetrics.avgScore}/100)` : ''}, ${ciMetrics.findingsTotal} phát hiện (${ciMetrics.criticalCount} P0/P1), ${ciMetrics.opportunities.total} cơ hội đối thủ.`
+        : '',
     ].filter(Boolean).join('\n');
 
     const bottleneckItems: string[] = [];
@@ -675,6 +685,11 @@ function ReportFormModal({ item, currentWeekStart, onClose, onSave }: {
         }
       });
     });
+    if (ciMetrics.criticalCount > 0) {
+      bottleneckItems.push(
+        `- Vấn đề: Content Intelligence ghi nhận ${ciMetrics.criticalCount} lỗi P0/P1 trong tuần${ciMetrics.medicalOpenAll > 0 ? ` (${ciMetrics.medicalOpenAll} vấn đề y khoa chưa xử lý)` : ''}.`
+      );
+    }
     if (totalLinks === 0) bottleneckItems.push('- Vấn đề: Không có link nào được submit trong tuần.');
     const lowEmps = topEmp.filter(([, p]) => p < avgPts * 0.5);
     if (lowEmps.length > 0) bottleneckItems.push(`- Vấn đề: Sản lượng thấp ở một số nhân sự: ${lowEmps.map(([n]) => n).join(', ')}`);
@@ -686,6 +701,9 @@ function ReportFormModal({ item, currentWeekStart, onClose, onSave }: {
       summaryParts.push(`${top.team} dẫn đầu.`);
     }
     if (topEmp.length > 0) summaryParts.push(`Top: ${topEmp[0][0]} (${Math.round(topEmp[0][1])}đ).`);
+    if (ciMetrics.qcCount > 0 && ciMetrics.avgScore !== null) {
+      summaryParts.push(`QC ${ciMetrics.qcCount} bài (TB ${ciMetrics.avgScore}/100).`);
+    }
     const autoSummary = summaryParts.join(' ');
 
     const slowTasks = pp.flatMap(p => (p.taskBreakdown || []).filter(t => t.progress < 30 && t.targetLinks > 0));
@@ -698,7 +716,8 @@ function ReportFormModal({ item, currentWeekStart, onClose, onSave }: {
       taskBreakdownByTeam, insights, bottlenecks, autoSummary, autoNextPlan,
       kpiTargetLinks: totalLinks > 0 ? totalLinks : 0,
       kpiTargetPoints: totalPoints > 0 ? totalPoints : 0,
-      kpiQuality: 100,
+      kpiQuality: ciMetrics.avgScore ?? 100,
+      ciSummary,
     };
   };
 
@@ -715,7 +734,8 @@ function ReportFormModal({ item, currentWeekStart, onClose, onSave }: {
       kpiTargetLinks: auto.kpiTargetLinks, kpiTargetPoints: auto.kpiTargetPoints, kpiQuality: auto.kpiQuality,
       summary: auto.autoSummary, aiAssessment: '', managerAssessment: '',
       nextWeekPlan: auto.autoNextPlan, issues: '', insights: auto.insights,
-      bottlenecks: auto.bottlenecks, taskBreakdownByTeam: auto.taskBreakdownByTeam, locked: false,
+      bottlenecks: auto.bottlenecks, taskBreakdownByTeam: auto.taskBreakdownByTeam,
+      ciSummary: auto.ciSummary, locked: false,
     };
   });
 
@@ -747,6 +767,7 @@ function ReportFormModal({ item, currentWeekStart, onClose, onSave }: {
         },
         customerCommentsRaw: tempCustomerComments,
         additionalContext: tempAdditionalContext,
+        ci: { ciChecks, ciFindings, ciTasks, ciOpportunities },
       });
       const result = await generateWeeklyReport(context);
       setForm(f => ({
@@ -1043,6 +1064,38 @@ function ReportFormModal({ item, currentWeekStart, onClose, onSave }: {
                   </div>
                 </div>
               </div>
+
+              {/* Content Intelligence auto-synced preview */}
+              {form.ciSummary && (
+                <div style={{ background: '#fff', border: '1.5px solid #e0e7ff', borderRadius: '14px', padding: '14px 16px', display: 'flex', flexDirection: 'column', gap: '10px' }}>
+                  <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', flexWrap: 'wrap', gap: '6px' }}>
+                    <span style={{ fontWeight: 800, fontSize: '13px', color: '#3730a3' }}>🔍 Content Intelligence tuần này (tự đồng bộ)</span>
+                    <span style={{ fontSize: '11px', color: '#64748b' }}>Tự động đính kèm vào báo cáo tuần & ngữ cảnh AI</span>
+                  </div>
+                  <div style={{ display: 'grid', gridTemplateColumns: 'repeat(4, 1fr)', gap: '10px' }}>
+                    <div style={{ background: '#eff6ff', borderRadius: '10px', padding: '8px 10px' }}>
+                      <div style={{ fontSize: '11px', color: '#475569' }}>Bài đã QC</div>
+                      <div style={{ fontSize: '17px', fontWeight: 800, color: '#1d4ed8' }}>{form.ciSummary.qcCount}</div>
+                      <div style={{ fontSize: '10px', color: '#64748b' }}>{form.ciSummary.recheckCount} kiểm tra lại</div>
+                    </div>
+                    <div style={{ background: '#f0fdf4', borderRadius: '10px', padding: '8px 10px' }}>
+                      <div style={{ fontSize: '11px', color: '#475569' }}>Điểm QC TB</div>
+                      <div style={{ fontSize: '17px', fontWeight: 800, color: '#059669' }}>{form.ciSummary.avgScore !== null ? `${form.ciSummary.avgScore}/100` : '—'}</div>
+                      <div style={{ fontSize: '10px', color: '#64748b' }}>Task CI: {form.ciSummary.tasksAccepted}/{form.ciSummary.tasksAssigned} xong</div>
+                    </div>
+                    <div style={{ background: '#fef2f2', borderRadius: '10px', padding: '8px 10px' }}>
+                      <div style={{ fontSize: '11px', color: '#475569' }}>Lỗi phát hiện</div>
+                      <div style={{ fontSize: '17px', fontWeight: 800, color: '#dc2626' }}>{form.ciSummary.findingsTotal}</div>
+                      <div style={{ fontSize: '10px', color: '#64748b' }}>P0/P1: {form.ciSummary.p0Count + form.ciSummary.p1Count} · P2/P3: {form.ciSummary.p2Count + form.ciSummary.p3Count}</div>
+                    </div>
+                    <div style={{ background: '#f5f3ff', borderRadius: '10px', padding: '8px 10px' }}>
+                      <div style={{ fontSize: '11px', color: '#475569' }}>Cơ hội đối thủ</div>
+                      <div style={{ fontSize: '17px', fontWeight: 800, color: '#7c3aed' }}>{form.ciSummary.oppNew}</div>
+                      <div style={{ fontSize: '10px', color: '#64748b' }}>{form.ciSummary.oppHigh} ưu tiên cao · {form.ciSummary.oppDone} xong</div>
+                    </div>
+                  </div>
+                </div>
+              )}
 
               {/* project selector */}
               <div style={{ background: '#fff', border: '1.5px solid #e2e8f0', borderRadius: '14px', padding: '16px', boxShadow: '0 2px 8px rgba(0,0,0,.03)' }}>

@@ -775,6 +775,27 @@ export interface WeeklyReportProject {
   }>;
 }
 
+export interface WeeklyCiSummary {
+  qcCount: number;
+  recheckCount: number;
+  avgScore: number | null;
+  findingsTotal: number;
+  p0Count: number;
+  p1Count: number;
+  p2Count: number;
+  p3Count: number;
+  medicalOpen: number;
+  tasksAssigned: number;
+  tasksAccepted: number;
+  recheckResolved: number;
+  recheckUnresolved: number;
+  oppNew: number;
+  oppHigh: number;
+  oppDone: number;
+  topWorstArticles?: Array<{ title: string; url: string; criticalCount: number }>;
+  topOpportunities?: Array<{ topic: string; type: 'new_article' | 'expand_article'; competitor?: string; priority: TodoPriority }>;
+}
+
 export interface WeeklyReport {
   id: string;
   /** Tuần báo cáo: ISO date của ngày thứ 2 đầu tuần */
@@ -813,6 +834,8 @@ export interface WeeklyReport {
   kpiTargetPoints?: number;
   /** KPI Tuần - Chất lượng (%) */
   kpiQuality?: number;
+  /** Tóm tắt Content Intelligence trong tuần (QC & Đối thủ) */
+  ciSummary?: WeeklyCiSummary;
   /** Đã chốt (không sửa được) */
   locked: boolean;
 }

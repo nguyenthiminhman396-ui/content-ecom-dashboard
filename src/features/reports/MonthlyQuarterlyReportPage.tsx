@@ -10,8 +10,12 @@ import {
   ChevronLeft, ChevronRight, ChevronDown, ChevronUp, Presentation, FileDown,
   ArrowRight, Hash, Edit3, Save, ShieldCheck,
   Eye, EyeOff, LayoutTemplate, ExternalLink, Package, Settings, KeyRound, PieChart,
-  Bot, Sparkles, AlertTriangle, Send, Loader2, X, Compass, MessageSquare, CheckCircle, Activity, Image, Upload, Share2
-, Download, Trash2 } from 'lucide-react';
+  Bot, Sparkles, AlertTriangle, Send, Loader2, X, Compass, MessageSquare, CheckCircle, Activity, Image, Upload, Share2,
+  Download, Trash2, ScanSearch } from 'lucide-react';
+import {
+  ciMonthsBounds, computeCiPeriodMetrics, type CiPeriodMetrics,
+} from '@/shared/selectors/ciMetrics';
+import { ciMetricsToReportContext } from './weeklyAIContext';
 import {
   generateFullReport, generateInsights, generateBottleneck,
   generateRecommendation, generateNextPlan, generateCustomerCommentAnalysis,
@@ -114,7 +118,10 @@ function DeltaBadge({ value }: { value: number }) {
 /* ═════════════════════════════════════════════════════ MAIN ═════ */
 
 export default function MonthlyQuarterlyReportPage({ isShareMode = false }: { isShareMode?: boolean }) {
-  const { currentUser, submissions, projects, projectTasks, monthlyReports, updateMonthlyReport, sites } = useAppStore();
+  const {
+    currentUser, submissions, projects, projectTasks, monthlyReports, updateMonthlyReport, sites,
+    ciChecks, ciFindings, ciTasks, ciOpportunities,
+  } = useAppStore();
   const reportSites = useMemo(() => sites.filter(s => s.active), [sites]);
   const reportRef = useRef<HTMLDivElement>(null);
 
@@ -191,6 +198,7 @@ export default function MonthlyQuarterlyReportPage({ isShareMode = false }: { is
     summary: true,
     productivity: true,
     quality: true,
+    ciIntelligence: true,
     customerComments: true,
     topics: true,
     teamTasks: true,
@@ -472,6 +480,16 @@ export default function MonthlyQuarterlyReportPage({ isShareMode = false }: { is
     return { avgScore, totalReviews, totalComments, pctPositive, pctNegative, hasQualityData };
   }, [currentSubs]);
 
+  /* ── Content Intelligence metrics (QC bài viết & Đối thủ) trong kỳ ── */
+  const ciMetrics = useMemo(() => {
+    const cur = ciMonthsBounds(currentMonths);
+    const prev = prevMonths.length > 0 ? ciMonthsBounds(prevMonths) : undefined;
+    return computeCiPeriodMetrics(
+      { ciChecks, ciFindings, ciTasks, ciOpportunities },
+      { from: cur.from, to: cur.to, prevFrom: prev?.from, prevTo: prev?.to },
+    );
+  }, [ciChecks, ciFindings, ciTasks, ciOpportunities, currentMonths, prevMonths]);
+
   /* ── tasks breakdown ── */
   const tasksBreakdown = useMemo(() => {
     const map = new Map<string, Map<string, { links: number; points: number }>>();
@@ -729,8 +747,13 @@ export default function MonthlyQuarterlyReportPage({ isShareMode = false }: { is
     if (slowProjects.length > 0) {
       lines.push(`⚠️ Dự án chậm tiến độ: ${slowProjects.map(p => `${p.name} (${p.progress}%)`).join(', ')}`);
     }
+    if (ciMetrics.hasData) {
+      lines.push(
+        `🔍 Content Intelligence: QC ${ciMetrics.qcCount} bài${ciMetrics.avgScore !== null ? ` (TB ${ciMetrics.avgScore}/100)` : ''}, ${ciMetrics.findingsTotal} phát hiện (${ciMetrics.criticalCount} P0/P1), ${ciMetrics.opportunities.total} cơ hội đối thủ (${ciMetrics.opportunities.doneInPeriod} đã hoàn thành).`
+      );
+    }
     return lines.join('\n');
-  }, [periodLabel, stats, topEmployees, teamBreakdown, projectsFocus, projectProgress]);
+  }, [periodLabel, stats, topEmployees, teamBreakdown, projectsFocus, projectProgress, ciMetrics]);
 
   /* ── navigation helpers ── */
   const goNext = () => {
@@ -796,6 +819,7 @@ export default function MonthlyQuarterlyReportPage({ isShareMode = false }: { is
       title: `Báo cáo ${periodLabel}`,
       periodLabel,
       stats: ovStats, qualityStats: ovQuality,
+      ciMetrics: visibleBlocks.ciIntelligence && ciMetrics.hasData ? ciMetrics : undefined,
       teamBreakdown, tasksBreakdown,
       topEmployees, projectProgress, projectsFocus: ovProjects,
       insights: autoInsights,
@@ -852,6 +876,7 @@ export default function MonthlyQuarterlyReportPage({ isShareMode = false }: { is
       title: `Báo cáo ${periodLabel}`,
       periodLabel,
       stats: ovStats, qualityStats: ovQuality,
+      ciMetrics: visibleBlocks.ciIntelligence && ciMetrics.hasData ? ciMetrics : undefined,
       teamBreakdown, tasksBreakdown,
       topEmployees, projectProgress, projectsFocus: ovProjects,
       insights: autoInsights,
@@ -889,13 +914,14 @@ export default function MonthlyQuarterlyReportPage({ isShareMode = false }: { is
     teamBreakdown,
     topEmployees,
     qualityStats,
+    ciSummary: ciMetricsToReportContext(ciMetrics),
     projectProgress,
     projectsFocus,
     tasksBreakdown,
     // Gửi dữ liệu thô — aiService tự đánh số [ID: n] theo các dòng không rỗng
     customerCommentsRaw: customerCommentsRawText,
     additionalContext: additionalContextText,
-  }), [periodLabel, stats, teamBreakdown, topEmployees, qualityStats, projectProgress, projectsFocus, tasksBreakdown, customerCommentsRawText, additionalContextText]);
+  }), [periodLabel, stats, teamBreakdown, topEmployees, qualityStats, ciMetrics, projectProgress, projectsFocus, tasksBreakdown, customerCommentsRawText, additionalContextText]);
 
   const handleAIFullReport = async () => {
     setAiLoading('full');
@@ -1183,6 +1209,7 @@ export default function MonthlyQuarterlyReportPage({ isShareMode = false }: { is
             summary: 'Tóm tắt điều hành',
             productivity: 'Năng suất & Tăng trưởng',
             quality: 'Chất lượng & Compliance',
+            ciIntelligence: 'Content Intelligence',
             customerComments: 'Comment khách hàng',
             topics: 'Top chủ đề focus',
             teamAndProject: 'Phân bổ theo người & Dự án',
@@ -1463,6 +1490,126 @@ export default function MonthlyQuarterlyReportPage({ isShareMode = false }: { is
                 setOverride('qc_pctPositive', parts[0]?.trim() || '');
                 setOverride('qc_pctNegative', parts[1]?.trim() || '');
               }} />
+          </div>
+        </div>
+      )}
+
+      {/* ── Block 3.2: Content Intelligence (QC & Đối thủ) ── */}
+      {visibleBlocks.ciIntelligence && ciMetrics.hasData && (
+        <div className="card" style={{ padding: '20px', marginBottom: '20px' }}>
+          <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', marginBottom: '14px', flexWrap: 'wrap', gap: '8px' }}>
+            <div style={{ display: 'flex', alignItems: 'center', gap: '8px' }}>
+              <ScanSearch size={18} color="#4f46e5" />
+              <h3 style={{ fontSize: '1.15rem', fontWeight: 800, margin: 0 }}>Content Intelligence — QC &amp; Cơ hội nội dung</h3>
+              <span style={{ fontSize: '0.72rem', fontWeight: 700, padding: '2px 8px', borderRadius: '999px', background: '#eef2ff', color: '#4338ca' }}>
+                Tự đồng bộ theo kỳ
+              </span>
+            </div>
+            {ciMetrics.recheck.resolved + ciMetrics.recheck.unresolved > 0 && (
+              <span style={{ fontSize: '0.8rem', fontWeight: 600, color: '#059669' }}>
+                Kiểm tra lại: ✅ {ciMetrics.recheck.resolved} đã sửa · ❌ {ciMetrics.recheck.unresolved} còn tồn
+                {ciMetrics.recheck.fixRate !== null ? ` (${ciMetrics.recheck.fixRate}%)` : ''}
+              </span>
+            )}
+          </div>
+
+          <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(195px, 1fr))', gap: '12px', marginBottom: '14px' }}>
+            <StatCard
+              icon={<FileText size={22} color="#1d4ed8" />}
+              label="Bài đã QC"
+              value={ciMetrics.qcCount}
+              delta={ciMetrics.qcDelta ?? undefined}
+              gradient="#eff6ff" accent="#1d4ed8" border="#bfdbfe"
+              subtitle={`${ciMetrics.recheckCount} kiểm tra lại · kỳ trước ${ciMetrics.prevQcCount}`}
+            />
+            <StatCard
+              icon={<Sparkles size={22} color={ciMetrics.avgScore != null && ciMetrics.avgScore < 70 ? '#dc2626' : '#059669'} />}
+              label="Điểm QC trung bình"
+              value={ciMetrics.avgScore !== null ? `${ciMetrics.avgScore}/100` : '—'}
+              gradient="#f0fdf4" accent="#059669" border="#bbf7d0"
+              subtitle={ciMetrics.scoreDelta !== null ? `${ciMetrics.scoreDelta > 0 ? '+' : ''}${ciMetrics.scoreDelta} điểm so kỳ trước` : `${ciMetrics.scoredCount}/${ciMetrics.qcCount} bài có điểm`}
+            />
+            <StatCard
+              icon={<AlertTriangle size={22} color={ciMetrics.criticalCount > 0 ? '#dc2626' : '#0f766e'} />}
+              label="Phát hiện lỗi"
+              value={ciMetrics.findingsTotal}
+              gradient={ciMetrics.criticalCount > 0 ? '#fef2f2' : '#f8fafc'}
+              accent={ciMetrics.criticalCount > 0 ? '#dc2626' : '#475569'}
+              border={ciMetrics.criticalCount > 0 ? '#fecaca' : '#e2e8f0'}
+              subtitle={`P0: ${ciMetrics.severity.P0} · P1: ${ciMetrics.severity.P1} · P2: ${ciMetrics.severity.P2} · P3: ${ciMetrics.severity.P3}`}
+            />
+            <StatCard
+              icon={<Compass size={22} color="#7c3aed" />}
+              label="Cơ hội đối thủ"
+              value={ciMetrics.opportunities.total}
+              gradient="#f5f3ff" accent="#7c3aed" border="#ddd6fe"
+              subtitle={`${ciMetrics.opportunities.newArticles} bài mới · ${ciMetrics.opportunities.expandArticles} bổ sung · ${ciMetrics.opportunities.doneInPeriod} xong`}
+            />
+          </div>
+
+          <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(280px, 1fr))', gap: '12px' }}>
+            {/* Phân bổ mức độ lỗi + Task CI */}
+            <div style={{ background: '#f8fafc', border: '1px solid #e2e8f0', borderRadius: '12px', padding: '14px' }}>
+              <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: '8px' }}>
+                <span style={{ fontWeight: 700, fontSize: '0.86rem', color: '#0f172a' }}>Phân bổ mức độ lỗi &amp; Xử lý</span>
+                <span style={{ fontSize: '0.76rem', color: '#64748b' }}>
+                  Task CI: <b>{ciMetrics.tasks.accepted}/{ciMetrics.tasks.assigned}</b> nghiệm thu
+                </span>
+              </div>
+              {ciMetrics.findingsTotal > 0 ? (
+                <div style={{ display: 'flex', height: '8px', borderRadius: '999px', overflow: 'hidden', background: '#e2e8f0', gap: '1px', marginBottom: '10px' }}>
+                  {([
+                    ['P0', '#991b1b'],
+                    ['P1', '#ef4444'],
+                    ['P2', '#f59e0b'],
+                    ['P3', '#94a3b8'],
+                  ] as const).map(([s, col]) => {
+                    const pct = (ciMetrics.severity[s] / ciMetrics.findingsTotal) * 100;
+                    return pct > 0 ? <div key={s} style={{ width: `${pct}%`, background: col }} title={`${s}: ${ciMetrics.severity[s]}`} /> : null;
+                  })}
+                </div>
+              ) : null}
+              {ciMetrics.worstArticles.length > 0 ? (
+                <div style={{ display: 'flex', flexDirection: 'column', gap: '5px' }}>
+                  <div style={{ fontSize: '0.74rem', fontWeight: 700, color: '#991b1b' }}>Bài nhiều lỗi P0/P1 nhất:</div>
+                  {ciMetrics.worstArticles.slice(0, 3).map(a => (
+                    <div key={a.url} style={{ display: 'flex', alignItems: 'center', gap: '6px', fontSize: '0.8rem' }}>
+                      <span style={{ fontSize: '0.72rem', fontWeight: 800, color: '#dc2626', background: '#fee2e2', padding: '1px 6px', borderRadius: '4px' }}>×{a.criticalCount}</span>
+                      <a href={a.url} target="_blank" rel="noreferrer" style={{ color: '#2563eb', textDecoration: 'none', overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>{a.title}</a>
+                    </div>
+                  ))}
+                </div>
+              ) : <div style={{ fontSize: '0.8rem', color: '#64748b' }}>Không có bài nào dính lỗi P0/P1 trong kỳ.</div>}
+            </div>
+
+            {/* Đối thủ & Top cơ hội */}
+            <div style={{ background: '#f8fafc', border: '1px solid #e2e8f0', borderRadius: '12px', padding: '14px' }}>
+              <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: '8px' }}>
+                <span style={{ fontWeight: 700, fontSize: '0.86rem', color: '#0f172a' }}>Phân tích đối thủ &amp; Cơ hội ưu tiên</span>
+                <span style={{ fontSize: '0.76rem', color: '#7c3aed', fontWeight: 600 }}>
+                  {ciMetrics.opportunities.highPriority} ưu tiên cao
+                </span>
+              </div>
+              {ciMetrics.opportunities.byCompetitor.length > 0 && (
+                <div style={{ display: 'flex', gap: '6px', flexWrap: 'wrap', marginBottom: '8px' }}>
+                  {ciMetrics.opportunities.byCompetitor.slice(0, 5).map(comp => (
+                    <span key={comp.name} style={{ fontSize: '0.74rem', fontWeight: 600, background: '#ede9fe', color: '#5b21b6', padding: '2px 8px', borderRadius: '999px' }}>
+                      {comp.name}: {comp.count}
+                    </span>
+                  ))}
+                </div>
+              )}
+              {ciMetrics.opportunities.topNext.length > 0 ? (
+                <div style={{ display: 'flex', flexDirection: 'column', gap: '4px' }}>
+                  {ciMetrics.opportunities.topNext.slice(0, 3).map(o => (
+                    <div key={o.id} style={{ fontSize: '0.8rem', color: '#334155', overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>
+                      {o.priority === 'high' ? '🔴' : o.priority === 'medium' ? '🟡' : '⚪'} <strong>{o.topic}</strong>
+                      <span style={{ color: '#64748b' }}> ({o.type === 'new_article' ? 'Bài mới' : 'Bổ sung'}{o.competitor ? ` · ${o.competitor}` : ''})</span>
+                    </div>
+                  ))}
+                </div>
+              ) : <div style={{ fontSize: '0.8rem', color: '#64748b' }}>Không có cơ hội đang chờ.</div>}
+            </div>
           </div>
         </div>
       )}
@@ -2442,6 +2589,7 @@ interface ReportHtmlData {
     deltaLinks: number; deltaPoints: number; deltaSubmits: number;
   };
   qualityStats: { totalReviews: number; avgScore: number; totalComments: number; pctPositive: number; pctNegative: number };
+  ciMetrics?: CiPeriodMetrics;
   teamBreakdown: [string, { links: number; points: number }][];
   tasksBreakdown: { type: string; details: { name: string; links: number; points: number }[] }[];
   topEmployees: { name: string; links: number; points: number; qcAvg: number }[];
@@ -2578,6 +2726,16 @@ ${data.qc_driveLink ? `<div style="margin-bottom:16px"><a href="${data.qc_driveL
     <tr><td style="padding:10px;border-bottom:1px solid #f1f5f9;font-weight:600">% Tích cực / Tiêu cực</td><td style="padding:10px;text-align:center;border-bottom:1px solid #f1f5f9;font-weight:700">${data.qualityStats.pctPositive}% / ${data.qualityStats.pctNegative}%</td></tr>
   </tbody>
 </table>
+
+${data.ciMetrics ? `
+<h2>🔍 Content Intelligence — QC &amp; Cơ hội nội dung</h2>
+<div style="display:flex;gap:12px;flex-wrap:wrap;margin-bottom:28px">
+  ${statCard('📄', 'Bài đã QC', data.ciMetrics.qcCount, data.ciMetrics.qcDelta ?? undefined, '#1d4ed8')}
+  ${statCard('✨', 'Điểm QC TB', data.ciMetrics.avgScore !== null ? `${data.ciMetrics.avgScore}/100` : '—', undefined, '#059669')}
+  ${statCard('⚠️', `Lỗi (P0/P1: ${data.ciMetrics.criticalCount})`, data.ciMetrics.findingsTotal, undefined, '#dc2626')}
+  ${statCard('🧭', 'Cơ hội đối thủ', data.ciMetrics.opportunities.total, undefined, '#7c3aed')}
+</div>
+` : ''}
 
 ${data.customerCommentAnalysis ? `
 <h2>💬 Phân tích Comment khách hàng</h2>
@@ -2751,6 +2909,16 @@ function buildPresentationHtml(data: ReportHtmlData): string {
     </div>
   `);
 
+  const s4_5 = data.ciMetrics ? slide(`
+    <h2 style="font-size:1.8rem;font-weight:800;margin-bottom:32px;color:#0f172a">🔍 Content Intelligence — QC &amp; Cơ hội nội dung</h2>
+    <div style="display:grid;grid-template-columns:repeat(4,1fr);gap:20px;margin-bottom:28px">
+      <div style="background:#eff6ff;padding:24px;border-radius:16px;text-align:center;border:1px solid #bfdbfe"><div style="font-size:1.05rem;color:#475569">Bài đã QC</div><div style="font-size:2.1rem;font-weight:800;color:#1d4ed8;margin-top:6px">${data.ciMetrics.qcCount}</div><div style="font-size:0.85rem;color:#64748b;margin-top:4px">${data.ciMetrics.recheckCount} kiểm tra lại</div></div>
+      <div style="background:#f0fdf4;padding:24px;border-radius:16px;text-align:center;border:1px solid #bbf7d0"><div style="font-size:1.05rem;color:#475569">Điểm QC TB</div><div style="font-size:2.1rem;font-weight:800;color:#059669;margin-top:6px">${data.ciMetrics.avgScore !== null ? `${data.ciMetrics.avgScore}/100` : '—'}</div><div style="font-size:0.85rem;color:#64748b;margin-top:4px">Task CI: ${data.ciMetrics.tasks.accepted}/${data.ciMetrics.tasks.assigned} xong</div></div>
+      <div style="background:#fef2f2;padding:24px;border-radius:16px;text-align:center;border:1px solid #fecaca"><div style="font-size:1.05rem;color:#475569">Phát hiện lỗi</div><div style="font-size:2.1rem;font-weight:800;color:#dc2626;margin-top:6px">${data.ciMetrics.findingsTotal}</div><div style="font-size:0.85rem;color:#64748b;margin-top:4px">P0/P1: ${data.ciMetrics.criticalCount}</div></div>
+      <div style="background:#f5f3ff;padding:24px;border-radius:16px;text-align:center;border:1px solid #ddd6fe"><div style="font-size:1.05rem;color:#475569">Cơ hội đối thủ</div><div style="font-size:2.1rem;font-weight:800;color:#7c3aed;margin-top:6px">${data.ciMetrics.opportunities.total}</div><div style="font-size:0.85rem;color:#64748b;margin-top:4px">${data.ciMetrics.opportunities.newArticles} bài mới · ${data.ciMetrics.opportunities.expandArticles} bổ sung</div></div>
+    </div>
+  `) : '';
+
   // Slide 5: Project progress
   const projRows = data.projectProgress.slice(0, 8).map(p =>
     `<div style="display:flex;align-items:center;gap:16px;padding:14px 0;border-bottom:1px solid #f1f5f9">
@@ -2885,7 +3053,7 @@ ${data.nextPlan.team_multimedia}
     background:rgba(255,255,255,.15);color:#fff;transition:all .2s}
   nav button:hover{background:rgba(255,255,255,.3)}
 </style></head><body>
-${s1}${s2}${s3}${s4}${s5}${s5_1}${s5_2}${s5_3}${s6}${s6_5a}${s6_5b}${s7}
+${s1}${s2}${s3}${s4}${s4_5}${s5}${s5_1}${s5_2}${s5_3}${s6}${s6_5a}${s6_5b}${s7}
 <nav>
   <button onclick="window.print()">🖨 In</button>
   <button onclick="scrollBy({top:-window.innerHeight,behavior:'smooth'})">▲ Trước</button>

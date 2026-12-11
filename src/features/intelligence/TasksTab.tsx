@@ -43,7 +43,7 @@ function TaskPanel({ task, canManage }: { task: CiTask; canManage: boolean }) {
     updateCiTask(task.id, { status: 'submitted', resultUrl, submitNotes: notes || undefined, submittedAt: now(), history: log('Nộp kết quả', notes || undefined) });
     // Tick To-do hiện có — store tự báo cho người giao khi assignee hoàn thành
     updateTodo(task.todoId, { completed: true, completedAt: now() });
-    toast.success('Đã nộp. Quản lý sẽ cho ChatGPT kiểm tra lại rồi nghiệm thu.');
+    toast.success('Đã nộp kết quả. Quản lý / Nhóm trưởng sẽ kiểm tra lại và nghiệm thu.');
   };
 
   const accept = (status: Extract<CiTaskStatus, 'accepted' | 'changes_requested' | 'needs_medical_verification'>) => {

@@ -3,8 +3,9 @@
  * Hàm thuần — không phụ thuộc React/store — để test được và dùng lại được.
  */
 
-import type { KPISubmission, WeeklyReportProject } from '@/shared/types';
-import type { ReportContext } from '@/shared/services/aiService';
+import type { KPISubmission, WeeklyReportProject } from '../../shared/types/index.ts';
+import type { ReportCiContext, ReportContext } from '../../shared/services/aiService.ts';
+import { ciWeekBounds, computeCiPeriodMetrics, type CiDataset } from '../../shared/selectors/ciMetrics.ts';
 
 type Category = 'baiMoi' | 'sku' | 'multimedia' | 'toiUu' | 'khac';
 
@@ -82,6 +83,39 @@ export interface WeeklyContextInput {
   totalsOverride?: { links?: number; points?: number; submits?: number };
   customerCommentsRaw?: string;
   additionalContext?: string;
+  /** Dữ liệu Content Intelligence để đưa vào ngữ cảnh AI báo cáo tuần */
+  ci?: CiDataset;
+}
+
+export function ciMetricsToReportContext(m: ReturnType<typeof computeCiPeriodMetrics>): ReportCiContext | undefined {
+  if (!m.hasData) return undefined;
+  return {
+    qcCount: m.qcCount,
+    recheckCount: m.recheckCount,
+    avgScore: m.avgScore,
+    scoreDelta: m.scoreDelta,
+    findingsTotal: m.findingsTotal,
+    p0Count: m.severity.P0,
+    p1Count: m.severity.P1,
+    p2Count: m.severity.P2,
+    p3Count: m.severity.P3,
+    confirmRate: m.confirmRate,
+    medicalOpenAll: m.medicalOpenAll,
+    tasksAssigned: m.tasks.assigned,
+    tasksSubmitted: m.tasks.submitted,
+    tasksAccepted: m.tasks.accepted,
+    tasksOverdueAll: m.tasks.overdueAll,
+    recheckResolved: m.recheck.resolved,
+    recheckUnresolved: m.recheck.unresolved,
+    oppNew: m.opportunities.total,
+    oppNewArticles: m.opportunities.newArticles,
+    oppExpandArticles: m.opportunities.expandArticles,
+    oppHigh: m.opportunities.highPriority,
+    oppDone: m.opportunities.doneInPeriod,
+    byCompetitor: m.opportunities.byCompetitor,
+    worstArticles: m.worstArticles.slice(0, 3).map(a => ({ title: a.title, criticalCount: a.criticalCount })),
+    topNextOpps: m.opportunities.topNext.slice(0, 4).map(o => ({ topic: o.topic, type: o.type, competitor: o.competitor })),
+  };
 }
 
 export function buildWeeklyReportContext(input: WeeklyContextInput): ReportContext {
@@ -137,6 +171,10 @@ export function buildWeeklyReportContext(input: WeeklyContextInput): ReportConte
   const totalPoints = totalsOverride.points ?? cur.points;
   const totalSubmits = totalsOverride.submits ?? cur.submits;
 
+  const ciSummary = input.ci
+    ? ciMetricsToReportContext(computeCiPeriodMetrics(input.ci, ciWeekBounds(weekStart)))
+    : undefined;
+
   return {
     periodLabel: formatWeekLabel(weekStart),
     stats: {
@@ -155,6 +193,7 @@ export function buildWeeklyReportContext(input: WeeklyContextInput): ReportConte
       avgScore, totalReviews, totalComments: notes.length,
       pctPositive: pct(positive), pctNegative: pct(negative),
     },
+    ciSummary,
     projectProgress: projectProgress.map(p => ({ name: p.projectName, progress: p.progress })),
     projectsFocus: projectProgress
       .map(p => ({

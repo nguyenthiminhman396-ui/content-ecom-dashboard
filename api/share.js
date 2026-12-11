@@ -10,7 +10,10 @@ import { authSecret, shareSignature, verifyShareSignature, SHARE_TYPES } from '.
 import { getSql, readKeys, getSession, baseHeaders } from './_lib/db.js';
 
 /** Dữ liệu báo cáo tháng/quý cần (xem MonthlyQuarterlyReportPage) */
-const PERIODIC_KEYS = ['hcms_submissions', 'hcms_projects', 'hcms_project_tasks', 'hcms_sites', 'hcms_monthly_reports'];
+const PERIODIC_KEYS = [
+  'hcms_submissions', 'hcms_projects', 'hcms_project_tasks', 'hcms_sites', 'hcms_monthly_reports',
+  'hcms_ci_checks', 'hcms_ci_findings', 'hcms_ci_tasks', 'hcms_ci_opportunities',
+];
 
 export default async function handler(req, res) {
   baseHeaders(res);

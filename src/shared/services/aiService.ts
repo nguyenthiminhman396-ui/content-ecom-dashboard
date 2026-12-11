@@ -10,6 +10,34 @@
 
 // ─── Types ─────────────────────────────────────────────────
 
+export interface ReportCiContext {
+  qcCount: number;
+  recheckCount: number;
+  avgScore: number | null;
+  scoreDelta: number | null;
+  findingsTotal: number;
+  p0Count: number;
+  p1Count: number;
+  p2Count: number;
+  p3Count: number;
+  confirmRate: number | null;
+  medicalOpenAll: number;
+  tasksAssigned: number;
+  tasksSubmitted: number;
+  tasksAccepted: number;
+  tasksOverdueAll: number;
+  recheckResolved: number;
+  recheckUnresolved: number;
+  oppNew: number;
+  oppNewArticles: number;
+  oppExpandArticles: number;
+  oppHigh: number;
+  oppDone: number;
+  byCompetitor: { name: string; count: number }[];
+  worstArticles: { title: string; criticalCount: number }[];
+  topNextOpps: { topic: string; type: 'new_article' | 'expand_article'; competitor?: string }[];
+}
+
 export interface ReportContext {
   periodLabel: string;
   stats: {
@@ -36,6 +64,8 @@ export interface ReportContext {
     pctPositive: number;
     pctNegative: number;
   };
+  /** Dữ liệu Content Intelligence trong kỳ (QC bài viết & Phân tích đối thủ) */
+  ciSummary?: ReportCiContext;
   projectProgress: { name: string; progress: number }[];
   projectsFocus: { name: string; type: string; links: number }[];
   tasksBreakdown: { type: string; details: { name: string; links: number; points: number }[] }[];
@@ -166,6 +196,36 @@ export function buildContextString(ctx: ReportContext): string {
     lines.push(`- Tổng comment: ${ctx.qualityStats.totalComments}`);
     lines.push(`- Tích cực: ${ctx.qualityStats.pctPositive}%, Tiêu cực: ${ctx.qualityStats.pctNegative}%`);
     lines.push('');
+  }
+
+  if (ctx.ciSummary) {
+    const ci = ctx.ciSummary;
+    const hasCi = ci.qcCount > 0 || ci.recheckCount > 0 || ci.findingsTotal > 0 || ci.tasksAssigned > 0 || ci.tasksAccepted > 0 || ci.oppNew > 0 || ci.oppDone > 0;
+    if (hasCi) {
+      lines.push('### Content Intelligence (QC nội dung & Phân tích đối thủ)');
+      lines.push(`- Bài đã QC: ${ci.qcCount} (kiểm tra lại: ${ci.recheckCount})`);
+      if (ci.avgScore !== null) {
+        const sd = ci.scoreDelta !== null ? ` (${ci.scoreDelta > 0 ? '+' : ''}${ci.scoreDelta} điểm so kỳ trước)` : '';
+        lines.push(`- Điểm QC trung bình: ${ci.avgScore}/100${sd}`);
+      }
+      lines.push(`- Phát hiện lỗi: ${ci.findingsTotal} (P0: ${ci.p0Count}, P1: ${ci.p1Count}, P2: ${ci.p2Count}, P3: ${ci.p3Count})${ci.confirmRate !== null ? ` · Tỷ lệ xác nhận: ${ci.confirmRate}%` : ''}`);
+      if (ci.medicalOpenAll > 0) lines.push(`- Vấn đề y khoa chưa xử lý (tồn): ${ci.medicalOpenAll}`);
+      lines.push(`- Task tối ưu/viết bài từ CI: giao ${ci.tasksAssigned}, nộp ${ci.tasksSubmitted}, nghiệm thu ${ci.tasksAccepted}${ci.tasksOverdueAll > 0 ? ` (${ci.tasksOverdueAll} task đang quá hạn)` : ''}`);
+      if (ci.recheckResolved + ci.recheckUnresolved > 0) {
+        lines.push(`- Kết quả kiểm tra lại: ${ci.recheckResolved} lỗi đã xử lý / ${ci.recheckUnresolved} chưa xử lý`);
+      }
+      if (ci.worstArticles.length > 0) {
+        lines.push(`- Bài nhiều lỗi P0/P1: ${ci.worstArticles.map(a => `${a.title} (${a.criticalCount} lỗi)`).join('; ')}`);
+      }
+      lines.push(`- Cơ hội nội dung từ đối thủ: ${ci.oppNew} mới (${ci.oppNewArticles} bài mới, ${ci.oppExpandArticles} bổ sung bài, ${ci.oppHigh} ưu tiên cao), ${ci.oppDone} đã hoàn thành`);
+      if (ci.byCompetitor.length > 0) {
+        lines.push(`- Theo đối thủ: ${ci.byCompetitor.map(c => `${c.name}: ${c.count}`).join(', ')}`);
+      }
+      if (ci.topNextOpps.length > 0) {
+        lines.push(`- Cơ hội nổi bật ưu tiên: ${ci.topNextOpps.map(o => `${o.topic} (${o.type === 'new_article' ? 'bài mới' : 'bổ sung'}${o.competitor ? ` · ${o.competitor}` : ''})`).join('; ')}`);
+      }
+      lines.push('');
+    }
   }
 
   const commentLines = splitCommentLines(ctx.customerCommentsRaw);
